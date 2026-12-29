@@ -1,32 +1,28 @@
 # id-digital-ios-sdk
 
-SDK de Identidad Digital Abitab para iOS (Swift Package Manager).
+SDK de Identidad Digital Abitab para iOS (`IDDigitalClient`, Swift Package Manager).
 
 ## Instalación
 
-En Xcode: **File → Add Package Dependencies…** → URL de este repositorio → producto `IDDigitalSDK`.
+En Xcode: **File → Add Package Dependencies…** → URL del repositorio de distribución → producto `IDDigitalSDK`.
 
-Requisito: iOS 15+.
+Requisito mínimo: **iOS 15+**.
 
 ## Inicialización
 
 ```swift
 try await IDDigitalClient.shared.initialize(
-  context: self, // o la referencia actual de la UI
   apiKey: "<api key del Integrador>",
-  environment: .staging  // o .production
+  environment: .staging // o .production
 )
 ```
 
-La app debe proporcionar el ambiente y la API key correspondiente desde la
-configuración de su build. La misma versión de la SDK se utiliza en staging y
-producción.
+La aplicación debe inyectar el ambiente y la API key correspondiente desde la configuración de cada build (`.xcconfig` / schemes). La misma versión de la SDK validada en staging se promueve a producción.
 
 ## Documentación
 
-La [guía de integración](../.docs/sdk/cliente/README.md) explica los flujos de
-autenticación y cuándo invocar cada operación. La referencia de la API Swift se genera
-desde los comentarios de la superficie pública mediante DocC.
+- **Guía de integración (MVP 3 canales):** disponible en el plano de control `id-2.0-workspace` bajo `docs/initiatives/mobile-sdk/contratos/cliente/` (`01-resumen-flujos.md`, `01-arquitectura-y-flujos.md` y `04-integracion-sdk.md`). En el alcance MVP, la SDK se invoca desde la misma aplicación móvil del integrador mediante deep link same-device (`/v2/sdk/authorize`).
+- **Referencia de API Swift (DocC):** se genera desde los comentarios de la superficie pública de `IDDigitalClient`.
 
 La generación local requiere macOS y Xcode 16 o posterior:
 
@@ -52,15 +48,9 @@ Para consultar el resultado en un navegador:
 python3 -m http.server 8000 --directory .build/docc/html
 ```
 
-La referencia queda en
-`http://localhost:8000/documentation/iddigitalsdk`.
+La referencia queda disponible en `http://localhost:8000/documentation/iddigitalsdk`.
 
-GitHub Actions ejecuta la misma generación en pull requests, `main` y tags. El
-resultado se descarga desde el workflow **API documentation**, en el artefacto
-`iddigital-ios-api-docs-<commit>`. El artefacto contiene un único archivo
-`iddigital-ios-api-docs.tar.gz` (DocC genera nombres con `:` que
-`upload-artifact` rechaza si se sube el directorio HTML tal cual); al extraerlo
-se obtiene el sitio estático:
+GitHub Actions ejecuta la misma generación en pull requests, `main` y tags. El resultado se descarga desde el workflow **API documentation**, en el artefacto `iddigital-ios-api-docs-<commit>`. El artefacto contiene `iddigital-ios-api-docs.tar.gz`; al extraerlo se obtiene el sitio estático:
 
 ```shell
 mkdir -p docs-html
@@ -70,8 +60,6 @@ python3 -m http.server 8000 --directory docs-html
 
 ## App de ejemplo
 
-Ver [`Example/README.md`](Example/README.md). Demuestra el Patrón B (Keycloak +
-push/deep link + `completeTransaction`) con paridad a
-[`id-digital-android-sdk/app/`](../id-digital-android-sdk/app/).
+Ver [`Example/README.md`](Example/README.md). Demuestra el flujo MVP same-device (`/v2/sdk/authorize` + deep link + `completeTransaction`) con paridad respecto a la app de ejemplo Android.
 
-Abrir `Example/IDDigitalSample.xcodeproj` en Xcode (requiere macOS + dispositivo físico para Liveness/push).
+Abrir `Example/IDDigitalSample.xcodeproj` en Xcode (requiere macOS y dispositivo físico para prueba de vida facial).
