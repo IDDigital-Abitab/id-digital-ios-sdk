@@ -1,14 +1,14 @@
 # App de ejemplo — SDK ID Digital (iOS)
 
-Esta app demuestra el Patrón B (puente web) descrito en [`.docs/sdk/cliente/`](../../.docs/sdk/cliente/README.md) y en [`.docs/sdk/primera-asociacion-app-integradora.md`](../../.docs/sdk/primera-asociacion-app-integradora.md) §2.2: login Keycloak → aviso de verificación pendiente → la SDK resuelve asociación o validación → `completeTransaction()` cierra el login.
+Esta aplicación demuestra la integración de referencia de `IDDigitalClient` para el alcance **MVP de 3 canales** (documentado en `id-2.0-workspace/docs/initiatives/mobile-sdk/contratos/cliente/`): inicio de sesión desde la misma app móvil vía Keycloak (`/v2/sdk/authorize`) → deep link same-device (`iddigitalsample://sdkauth?transactionId=...`) → `IDDigitalClient.parseAuthenticationLink(url:)` → `associate(from:transactionId:)` o `createValidationSession(from:type:)` → `completeTransaction(transactionId:validationSessionId:)` → apertura de `finishUrl`.
 
-El sample usa el bundle ID `uy.com.abitab.iddigital.sdk.sample` y Firebase Cloud Messaging del proyecto `id-digital-sdk-ios` de Abitab, el mismo que usa la app de ejemplo Android. Simula la infraestructura FCM propia de un Integrador. El aviso que en producción llegaría por push (`transactionId`, `type`, `documentNumber`, ver [`03-endpoint-push.md`](../../.docs/sdk/cliente/03-endpoint-push.md)) llega como push data-only y la app muestra una notificación local; al tocarla resuelve sola la asociación/validación y completa la transacción — ver [`Push/PushNotificationHandler.swift`](IDDigitalSample/Push/PushNotificationHandler.swift). También se puede completar a mano en "Resolver verificación pendiente" para probar sin depender de FCM.
+El sample utiliza el bundle ID `uy.com.abitab.iddigital.sdk.sample` y conserva además herramientas internas para probar capacidades de fase posterior (push FCM/APNs cross-device y respaldo QR).
 
 ## Requisitos
 
 - macOS con Xcode 16+
-- Dispositivo iOS físico (Liveness y push no son confiables en simulador)
-- Cuenta Apple Developer para APNs (Firebase usa el certificado/key de APNs del proyecto)
+- Dispositivo iOS físico (la prueba de vida facial no es confiable en simulador)
+- Cuenta Apple Developer (solo obligatoria para firma en dispositivo físico y pruebas opcionales de APNs)
 
 ## Configuración previa
 
@@ -24,63 +24,47 @@ KEYCLOAK_CLIENT_ID=<client_id habilitado en ese realm para esta app>
 KEYCLOAK_REDIRECT_URI=iddigitalsample://auth
 ```
 
-   El target ya usa `Secrets.xcconfig` como configuration file (Project → Info → Configurations); si el archivo no existe, la app arranca con "Falta API_KEY en Secrets.xcconfig".
+   El target utiliza `Secrets.xcconfig` como archivo de configuración; si no existe, la app informa `"Falta API_KEY en Secrets.xcconfig"`.
 
-2. **Firebase:** [`GoogleService-Info.plist`](IDDigitalSample/GoogleService-Info.plist) ya está versionado e incluido en Copy Bundle Resources para la app iOS `uy.com.abitab.iddigital.sdk.sample` del proyecto `id-digital-sdk-ios`.
+2. **Deep links registrados en `Info.plist`:** el esquema `iddigitalsample` cubre:
+   - `iddigitalsample://auth` — retorno OIDC de Keycloak.
+   - `iddigitalsample://sdkauth?transactionId=...` — deep link same-device del flujo MVP SDK (debe coincidir con `ios_deep_link_url` en Django Admin).
+3. **Permiso de cámara:** `NSCameraUsageDescription` está declarado en [`Info.plist`](IDDigitalSample/Info.plist) (requisito obligatorio para prueba de vida).
+4. **Firebase / Push (opcional, solo pruebas de fase posterior):** [`GoogleService-Info.plist`](IDDigitalSample/GoogleService-Info.plist) y capabilities de Push Notifications están configurados únicamente para pruebas internas de push cross-device.
 
-3. **Capabilities en Xcode:** Push Notifications + Background Modes → Remote notifications (ya reflejado en [`IDDigitalSample.entitlements`](IDDigitalSample/IDDigitalSample.entitlements) e [`Info.plist`](IDDigitalSample/Info.plist)).
+- `SDK_ENVIRONMENT` acepta `STAGING` (valor por defecto si se omite) o `PRODUCTION`. Debe corresponder al ambiente de `API_KEY` y del Keycloak configurado.
+- `API_BASE_URL` es un override opcional reservado para desarrollo interno (por ejemplo `http://<host>/api/v2/sdk` contra un entorno local o el droplet de desarrollo; debe apuntar al mismo backend que Keycloak).
 
-4. **Deep links:** el scheme `iddigitalsample` está registrado en `Info.plist` para:
-   - `iddigitalsample://auth` — retorno Keycloak
-   - `iddigitalsample://sdkauth?transactionId=...` — same-device web bridge
+Al cambiar manualmente entre `STAGING` y `PRODUCTION` con el mismo bundle ID, ejecutar `removeAssociation()` antes de reinstalar (en iOS, desinstalar la app no garantiza limpiar Keychain).
 
-- `SDK_ENVIRONMENT` acepta `STAGING` (default si se omite) o `PRODUCTION`. Debe corresponder al ambiente de `API_KEY` y del Keycloak configurado; la app muestra un error antes de inicializar la SDK si el valor no es válido.
-- `API_BASE_URL` es un override opcional reservado para desarrollo interno. Sin ella, la SDK resuelve la URL oficial desde `SDK_ENVIRONMENT`. Para apuntar a un backend propio (docker-compose, droplet DigitalOcean — ver [`.docs/sdk/entorno-desarrollo-digitalocean.md`](../../.docs/sdk/entorno-desarrollo-digitalocean.md)), completarla con `http://<host>/api/v2/sdk`. Debe ser el **mismo** backend contra el que corre el login Keycloak/mock BQM. Para HTTP plano, [`Info.plist`](IDDigitalSample/Info.plist) ya incluye excepciones ATS para hosts de dev conocidos.
-
-Al cambiar manualmente de `STAGING` a `PRODUCTION` con el mismo bundle ID, borrar la app del dispositivo antes de probar. Esto evita reutilizar una asociación local guardada en Keychain contra el ambiente anterior.
-
-## Cómo abrir y correr
+## Cómo abrir y ejecutar
 
 1. Abrir [`IDDigitalSample.xcodeproj`](IDDigitalSample.xcodeproj) en Xcode.
-2. Seleccionar un dispositivo físico como destino.
-3. El target firma de forma manual con el Team de Apple Developer de Abitab (`L87XNG5TDP`) y el perfil `ID Digital SDK Sample Distribution 2026` (App ID `uy.com.abitab.iddigital.sdk.sample`, APNs development). Hay que instalar ese perfil en la Mac (doble click en el `.mobileprovision`) y tener un certificado de desarrollo del Team; los perfiles `.mobileprovision` no se versionan.
-4. Run.
+2. Seleccionar un dispositivo iOS físico como destino.
+3. Configurar la firma del target con el Team de desarrollo correspondiente.
+4. Ejecutar (`Run`). La SDK local se resuelve vía SPM desde `../Package.swift`.
 
-La SDK local se resuelve vía SPM desde el directorio padre (`../Package.swift`).
+## Flujo principal MVP (deep link same-device)
 
-## Cómo correr el flujo completo (con push real)
+1. Confirmar en Django Admin que el `sdk.Client` de prueba tiene `ios_deep_link_url = iddigitalsample://sdkauth`, `app_name` y vínculo `ClientSDKFallback` con el `openid.Client` móvil.
+2. En la app de ejemplo, seleccionar **Iniciar sesión con Keycloak** (`ASWebAuthenticationSession` / navegador embebido) hacia `/v2/sdk/authorize`.
+3. Ingresar un documento con cuenta ID Digital activa. La SPA crea la transacción con `sameDeviceDeepLink=true` (omitiendo push) y dispara `iddigitalsample://sdkauth?transactionId=<token_opaco>`, procesado en [`DeepLink/DeepLinkHandler.swift`](IDDigitalSample/DeepLink/DeepLinkHandler.swift).
+4. La app extrae el identificador con `IDDigitalClient.parseAuthenticationLink(url:)`, consulta `await IDDigitalClient.shared.isAssociated()` y ejecuta:
+   - Primera vinculación: `associate(from:transactionId:)` (prueba de vida + creación de PIN).
+   - Login recurrente: `createValidationSession(from:type:)` (prueba de vida o PIN según configuración).
+5. Completada la validación, la app invoca `completeTransaction(transactionId:validationSessionId:)` y abre el `finishUrl` devuelto para retornar al navegador embebido y finalizar el login en Keycloak.
 
-Requiere mock BQM con Firebase (ver [`.docs/sdk/mock-bqm-push-auth.md`](../../.docs/sdk/mock-bqm-push-auth.md)):
+## Pruebas de capacidades de fase posterior (fuera del alcance MVP)
 
-1. **Copiar token FCM:** abrir la app → "Herramientas / debug" → "Copiar token FCM". Pegarlo en `SDK_MOCK_BQM_FCM_TEST_DEVICE_TOKEN` del backend.
-2. **Admin Django:** en el `sdk.Client` de prueba, completar `ios_deep_link_url = iddigitalsample://sdkauth` (además de `android_deep_link_url` si se prueba Android).
-3. **Iniciar sesión con Keycloak:** botón correspondiente en la app.
-4. **Esperar la notificación:** el mock BQM envía push data-only; la app muestra notificación local. Al tocarla, completa sola "Resolver verificación pendiente" y llama `associate()`/`createValidationSession()` + `completeTransaction()`.
+Las siguientes secciones del sample se conservan únicamente para pruebas internas de capacidades cross-device que **no forman parte del MVP aprobado**:
 
-Para probar **same-device** (sin push automática): login desde Safari mobile en el mismo iPhone con `ios_deep_link_url` configurado — la SPA navega a `iddigitalsample://sdkauth?transactionId=...` y la app abre sola.
-
-## Cómo probar el fallback QR cross-device
-
-Ver [`01-arquitectura-y-flujos.md`](../../.docs/sdk/cliente/01-arquitectura-y-flujos.md) para el flujo completo. El SPA ofrece el QR cuando la push (de asociación **o** de validación) no se pudo confirmar entregada (`sdk_push_failed=true`, ver [`sdk/tasks.py`](../../id-2.0-backend/backend/sdk/tasks.py)), así que para forzarlo en dev sin depender de una falla real de FCM/APNs:
-
-1. En Django Admin → SDK → Clients, apuntar temporalmente `push_endpoint_url` del `sdk.Client` de prueba a una URL que devuelva `404` (o dejarlo vacío/inválido para que se agoten los reintentos) — cualquiera de los dos casos deja la transacción `IN_PROGRESS` con `sdk_push_failed=true` en vez de fallarla.
-2. **Iniciar sesión con Keycloak** desde un navegador (puede ser en la laptop, para probar el caso cross-device real). El backend crea la transacción pendiente y, al no poder confirmar la push, la pantalla de espera muestra el QR en el siguiente polling.
-3. En el iPhone (dispositivo físico, requiere cámara), abrir esta app. La sección **"Fallback QR cross-device"** (debajo de "Resolver verificación pendiente", pero independiente de ella — no usa `transactionId` ni depende de que haya llegado una push) enruta sola según si el dispositivo ya tiene una asociación local:
-   - **Sin asociación local:** muestra el botón **"Escanear QR (asociación)"**. Alternativamente, "Asociar vía QR" en "Herramientas / debug" hace lo mismo.
-   - **Con asociación local:** muestra un picker Pin/Liveness y el botón **"Escanear QR (validación)"**. Alternativamente, "Validar Pin/Liveness vía QR" en "Herramientas / debug" hace lo mismo.
-4. Tocar el botón correspondiente y apuntar la cámara al QR mostrado en el navegador. La SDK decodifica el token, corre Liveness/PIN, y cierra la transacción internamente — no hace falta llamar `completeTransaction()` por separado.
-5. El navegador (todavía en la pantalla de espera) debería reflejar el login como autorizado en el siguiente polling; el `finishUrl` que recibe la app es solo informativo y nunca se abre ahí, porque este camino es siempre cross-device.
-
-Para probar específicamente el camino de **validación** (paso 3, con asociación local): usar un iPhone que ya completó el flujo de asociación anteriormente (con o sin QR) antes de repetir los pasos 1-2 con una nueva transacción — el login del paso 2 puede ser el mismo citizen o cualquier otro, lo único que determina el camino es si el iPhone tiene asociación local, no de quién es la transacción pendiente detrás del QR.
-
-La asociación por QR no solicita documento. El backend identifica al ciudadano a partir del `transactionId` firmado contenido en el QR.
-
-Requiere `NSCameraUsageDescription` en [`Info.plist`](IDDigitalSample/Info.plist) (ya incluido) — sin ella, iOS mata la app al pedir acceso a la cámara.
+- **Push FCM/APNs cross-device (`Push/PushNotificationHandler.swift`):** permite probar notificaciones data-only contra un entorno de desarrollo con mock push y Firebase configurados (copiando el token FCM desde **Herramientas / debug**). También es posible resolver manualmente un `transactionId` en **Resolver verificación pendiente**.
+- **Respaldo QR cross-device:** ante `sdk_push_failed=true` en una pantalla web de escritorio, la sección **Fallback QR cross-device** enruta según `isAssociated()` entre `associateViaQrScan(from:)` y `validateViaQrScan(from:type:)`, completando internamente la transacción sin abrir `finishUrl`.
 
 ## Sección "Herramientas / debug"
 
-Métodos SDK aislados (`associate`, `associateViaQrScan`, `validateViaQrScan`, `isAssociated`, `removeAssociation`, `createValidationSession`, `completeTransaction` manual) + copiar token FCM.
+Expone los métodos de `IDDigitalClient` de forma aislada (`associate`, `associateViaQrScan`, `validateViaQrScan`, `isAssociated`, `getDeviceAssociation`, `removeAssociation`, `createValidationSession`, `completeTransaction`) para pruebas granulares sin pasar por Keycloak.
 
 ## Fuera de alcance
 
-Igual que la app Android — ver [`id-digital-android-sdk/app/README.md`](../../id-digital-android-sdk/app/README.md) § "Fuera de alcance".
+- Intercambio de tokens OIDC contra `/protocol/openid-connect/token` de Keycloak: la app solo dispara el login y muestra el resultado final del tramo web.
