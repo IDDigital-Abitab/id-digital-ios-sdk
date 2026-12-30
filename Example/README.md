@@ -33,9 +33,9 @@ KEYCLOAK_REDIRECT_URI=iddigitalsample://auth
 4. **Firebase / Push (opcional, solo pruebas de fase posterior):** [`GoogleService-Info.plist`](IDDigitalSample/GoogleService-Info.plist) y capabilities de Push Notifications están configurados únicamente para pruebas internas de push cross-device.
 
 - `SDK_ENVIRONMENT` acepta `STAGING` (valor por defecto si se omite) o `PRODUCTION`. Debe corresponder al ambiente de `API_KEY` y del Keycloak configurado.
-- `API_BASE_URL` es un override opcional reservado para desarrollo interno (por ejemplo `http://<host>/api/v2/sdk` contra un entorno local o el droplet de desarrollo; debe apuntar al mismo backend que Keycloak).
+- `API_BASE_URL` es un override opcional reservado para desarrollo interno (por ejemplo `http://<host>/api/v2/sdk` contra un entorno local; debe apuntar al mismo backend que Keycloak).
 
-Al cambiar manualmente entre `STAGING` y `PRODUCTION` con el mismo bundle ID, ejecutar `removeAssociation()` antes de reinstalar (en iOS, desinstalar la app no garantiza limpiar Keychain).
+Al cambiar manualmente entre `STAGING` y `PRODUCTION` con el mismo bundle ID sin desinstalar, ejecutar `removeAssociation()` antes de probar. Si se desinstala y reinstala la app, la SDK purga automáticamente los ítems residuales de Keychain en el primer arranque tras `initialize()`.
 
 ## Cómo abrir y ejecutar
 
@@ -50,7 +50,7 @@ Al cambiar manualmente entre `STAGING` y `PRODUCTION` con el mismo bundle ID, ej
 2. En la app de ejemplo, seleccionar **Iniciar sesión con Keycloak** (`ASWebAuthenticationSession` / navegador embebido) hacia `/v2/sdk/authorize`.
 3. Ingresar un documento con cuenta ID Digital activa. La SPA crea la transacción con `sameDeviceDeepLink=true` (omitiendo push) y dispara `iddigitalsample://sdkauth?transactionId=<token_opaco>`, procesado en [`DeepLink/DeepLinkHandler.swift`](IDDigitalSample/DeepLink/DeepLinkHandler.swift).
 4. La app extrae el identificador con `IDDigitalClient.parseAuthenticationLink(url:)`, consulta `await IDDigitalClient.shared.isAssociated()` y ejecuta:
-   - Primera vinculación: `associate(from:transactionId:)` (prueba de vida + creación de PIN).
+   - Primera vinculación: `associate(from:transactionId:)` (prueba de vida + validación del PIN de Identidad Digital).
    - Login recurrente: `createValidationSession(from:type:)` (prueba de vida o PIN según configuración).
 5. Completada la validación, la app invoca `completeTransaction(transactionId:validationSessionId:)` y abre el `finishUrl` devuelto para retornar al navegador embebido y finalizar el login en Keycloak.
 

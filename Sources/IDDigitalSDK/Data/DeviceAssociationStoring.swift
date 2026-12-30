@@ -1,7 +1,7 @@
 import Security
 import Foundation
 
-protocol DeviceAssociationStoring {
+protocol DeviceAssociationStoring: Sendable {
     func save(association: DeviceAssociation) async
     func get() async -> DeviceAssociation?
     func remove() async
@@ -15,16 +15,22 @@ actor DeviceAssociationStorage: DeviceAssociationStoring {
         do {
             let data = try JSONEncoder().encode(association)
             
-            let query: [String: Any] = [
+            let deleteQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: keychainService,
+                kSecAttrAccount as String: keychainAccount
+            ]
+            SecItemDelete(deleteQuery as CFDictionary)
+            
+            let addQuery: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: keychainService,
                 kSecAttrAccount as String: keychainAccount,
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
                 kSecValueData as String: data
             ]
             
-            SecItemDelete(query as CFDictionary)
-            
-            let status = SecItemAdd(query as CFDictionary, nil)
+            let status = SecItemAdd(addQuery as CFDictionary, nil)
             if status != errSecSuccess {
                 print("Error saving to Keychain: \(status)")
             }

@@ -15,68 +15,76 @@ final class DeviceAssociationCoordinator {
   }
   
   func start() async throws -> (idToken: String, validationSessionId: String) {
-    let validationSession = try await startDeviceAssociation()
-    
-    var pinResult: (pin: String, saveBiometrics: Bool)?
-    
-    for challenge in validationSession.challenges {
-      switch challenge.type {
-      case .pin:
-        pinResult = try await runPinChallenge(for: challenge)
-      case .liveness:
-        try await runLivenessChallenge(for: challenge)
+    do {
+      let validationSession = try await startDeviceAssociation()
+      
+      var pinResult: (pin: String, saveBiometrics: Bool)?
+      
+      for challenge in validationSession.challenges {
+        switch challenge.type {
+        case .pin:
+          pinResult = try await runPinChallenge(for: challenge)
+        case .liveness:
+          try await runLivenessChallenge(for: challenge)
+        }
       }
-    }
-    
-    let completeAssociationUseCase = Container.shared.completeDeviceAssociationUseCase()
-    let newDeviceAssociation = try await completeAssociationUseCase.execute(id: validationSession.id)
-    
-    try await IDDigitalClient.shared.removeAssociation()
+      
+      let completeAssociationUseCase = Container.shared.completeDeviceAssociationUseCase()
+      let newDeviceAssociation = try await completeAssociationUseCase.execute(id: validationSession.id)
+      
+      await IDDigitalClient.shared.removeAssociation()
 
-    let storage = Container.shared.deviceAssociationStorage()
-    await storage.save(association: newDeviceAssociation)
-    
-    if let result = pinResult, result.saveBiometrics {
-      let pinManager = Container.shared.pinDataStoreManager()
-      await pinManager.savePinAndBiometricPreference(pin: result.pin, isEnabled: true)
+      let storage = Container.shared.deviceAssociationStorage()
+      await storage.save(association: newDeviceAssociation)
+      
+      if let result = pinResult, result.saveBiometrics {
+        let pinManager = Container.shared.pinDataStoreManager()
+        await pinManager.savePinAndBiometricPreference(pin: result.pin, isEnabled: true)
+      }
+      
+      try await presentSuccess()
+      dismissNavigationIfNeeded()
+      
+      // JWT from backend when the SDK client has an active secret; empty if omitted/null.
+      return (idToken: newDeviceAssociation.idToken ?? "", validationSessionId: validationSession.id)
+    } catch {
+      dismissNavigationIfNeeded()
+      throw error
     }
-    
-    try await presentSuccess()
-    navigationController?.dismiss(animated: true)
-    
-    // JWT from backend when the SDK client has an active secret; empty if omitted/null.
-    return (idToken: newDeviceAssociation.idToken ?? "", validationSessionId: validationSession.id)
+  }
+
+  private func dismissNavigationIfNeeded() {
+    guard let nav = navigationController else { return }
+    navigationController = nil
+    nav.dismiss(animated: true)
   }
   
   private func startDeviceAssociation() async throws -> ValidationSession {
     return try await withCheckedThrowingContinuation { continuation in
       var hasResumed = false
+      let resumeOnce: @MainActor (Result<ValidationSession, Error>, Bool) -> Void = { result, dismiss in
+        guard !hasResumed else { return }
+        hasResumed = true
+        if dismiss {
+          self.dismissNavigationIfNeeded()
+        }
+        continuation.resume(with: result)
+      }
       
       let instructionsView = DeviceAssociationInstructionsView(
         onStart: {
-          Task {
+          Task { @MainActor in
             do {
               let createUseCase = Container.shared.createDeviceAssociationUseCase()
               let session = try await createUseCase.execute(transactionId: self.transactionId)
-              
-              if !hasResumed {
-                hasResumed = true
-                continuation.resume(returning: session)
-              }
+              resumeOnce(.success(session), false)
             } catch {
-              if !hasResumed {
-                hasResumed = true
-                continuation.resume(throwing: error)
-              }
+              resumeOnce(.failure(error), true)
             }
           }
         },
         onClose: {
-          if !hasResumed {
-            hasResumed = true
-            self.navigationController?.dismiss(animated: true)
-            continuation.resume(throwing: IDDigitalError.userCancelled())
-          }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         }
       )
       
@@ -109,31 +117,32 @@ final class DeviceAssociationCoordinator {
     
     return try await withCheckedThrowingContinuation { continuation in
       var hasResumed = false
+      let resumeOnce: @MainActor (Result<(String, Bool), Error>, Bool) -> Void = { result, dismiss in
+        guard !hasResumed else { return }
+        hasResumed = true
+        if dismiss {
+          self.dismissNavigationIfNeeded()
+        }
+        continuation.resume(with: result)
+      }
+
       let pinView = PinEntryView(
         challengeId: challengeId,
         onComplete: { pin, saveBiometrics in
-          if !hasResumed {
-            hasResumed = true
-            continuation.resume(returning: (pin, saveBiometrics))
-          }
+          resumeOnce(.success((pin, saveBiometrics)), false)
         },
         onBiometric: { },
         onBack: {
-          if !hasResumed {
-            hasResumed = true
-            self.navigationController?.popViewController(animated: true)
-            continuation.resume(throwing: IDDigitalError.userCancelled())
-          }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         },
         onClose: {
-          if !hasResumed {
-            hasResumed = true
-            self.navigationController?.dismiss(animated: true)
-            continuation.resume(throwing: IDDigitalError.userCancelled())
-          }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         },
         onTooManyAttempts: {
-          continuation.resume(throwing: IDDigitalError.tooManyAttempts)
+          resumeOnce(.failure(IDDigitalError.tooManyAttempts), true)
+        },
+        onTerminalError: { error in
+          resumeOnce(.failure(error), true)
         },
         shouldShowBiometricToggle: shouldShowBiometricToggle,
         isBiometricEnabled: isBiometricEnabled,
@@ -148,29 +157,29 @@ final class DeviceAssociationCoordinator {
   private func runLivenessChallenge(for challenge: Challenge) async throws {
     return try await withCheckedThrowingContinuation { continuation in
       var hasResumed = false
+      let resumeOnce: @MainActor (Result<Void, Error>, Bool) -> Void = { result, dismiss in
+        guard !hasResumed else { return }
+        hasResumed = true
+        if dismiss {
+          self.dismissNavigationIfNeeded()
+        }
+        continuation.resume(with: result)
+      }
+
       let livenessView = LivenessFlowView(
         challengeId: challenge.id,
         onComplete: {
-          if !hasResumed {
-            hasResumed = true
-            continuation.resume()
-          }
+          resumeOnce(.success(()), false)
         },
         onBack: {
-          if !hasResumed {
-            hasResumed = true
-            self.navigationController?.popViewController(animated: true)
-            continuation.resume(throwing: IDDigitalError.userCancelled())
-          }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         },
         onClose: {
-          if !hasResumed {
-            hasResumed = true
-            self.navigationController?.dismiss(animated: true)
-            continuation.resume(throwing: IDDigitalError.userCancelled())
-          }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
+        },
+        onError: { error in
+          resumeOnce(.failure(error), true)
         }
-        
       )
       
       let hostingController = UIHostingController(rootView: livenessView)
@@ -180,7 +189,10 @@ final class DeviceAssociationCoordinator {
   
   private func presentSuccess() async throws {
     return try await withCheckedThrowingContinuation { continuation in
+      var hasResumed = false
       let successView = DeviceAssociationSuccessView() {
+        guard !hasResumed else { return }
+        hasResumed = true
         continuation.resume()
       }
       let hostingController = UIHostingController(rootView: successView)

@@ -49,32 +49,20 @@ final class ValidationSessionService {
     let (responseData, response) = try await networkClient.postWithJSONBody(
       path: "complete-transaction/",
       body: [
-        "transaction_id": transactionId,
-        "validation_session_id": validationSessionId
+        "transactionId": transactionId,
+        "validationSessionId": validationSessionId
       ]
     )
     if (200...299).contains(response.statusCode) {
       struct ResponseData: Decodable {
         let finishUrl: String?
       }
-      let apiResponse = try? JSONDecoder().decode(ApiResponse<ResponseData>.self, from: responseData)
+      let decoder = JSONDecoder()
+      decoder.keyDecodingStrategy = .convertFromSnakeCase
+      let apiResponse = try? decoder.decode(ApiResponse<ResponseData>.self, from: responseData)
       return apiResponse?.data.finishUrl
     }
-    let responseBody = String(data: responseData, encoding: .utf8)
-    if let errorResponse = try? JSONDecoder().decode(ErrorResponse.self, from: responseData) {
-      switch errorResponse.code {
-      case "transaction-not-found": throw IDDigitalError.transactionNotFound
-      case "validation-session-not-found": throw IDDigitalError.validationSessionNotFound
-      case "session-has-uncompleted-challenges": throw IDDigitalError.sessionHasUncompletedChallenges
-      case "forbidden": throw IDDigitalError.forbidden
-      default: break
-      }
-    }
-    switch response.statusCode {
-    case 400, 401, 403, 404, 422: throw IDDigitalError.badResponse(statusCode: response.statusCode, responseBody: responseBody)
-    case 500...599: throw IDDigitalError.serviceUnavailable(statusCode: response.statusCode, responseBody: responseBody)
-    default: throw IDDigitalError.unexpectedResponse(statusCode: response.statusCode, responseBody: responseBody)
-    }
+    throw DefaultNetworkClient.mapHttpError(statusCode: response.statusCode, data: responseData)
   }
 
   /// Lists pending OIDC transactions for the citizen behind the current

@@ -4,6 +4,7 @@ import AVFoundation
 @MainActor
 class CameraPermissionManager: ObservableObject {
   @Published var permissionGranted = false
+  @Published var permissionDenied = false
   
   init() {
     checkPermission()
@@ -13,15 +14,27 @@ class CameraPermissionManager: ObservableObject {
     switch AVCaptureDevice.authorizationStatus(for: .video) {
     case .authorized:
       permissionGranted = true
+      permissionDenied = false
+    case .denied, .restricted:
+      permissionGranted = false
+      permissionDenied = true
     default:
       permissionGranted = false
+      permissionDenied = false
     }
   }
   
   func requestPermission() {
+    let status = AVCaptureDevice.authorizationStatus(for: .video)
+    if status == .denied || status == .restricted {
+      permissionGranted = false
+      permissionDenied = true
+      return
+    }
     AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
       Task { @MainActor in
         self?.permissionGranted = granted
+        self?.permissionDenied = !granted
       }
     }
   }
@@ -35,13 +48,20 @@ struct LivenessInstructionsScreen: View {
   var onStart: () -> Void
   var onBack: () -> Void
   var onClose: () -> Void
+  var onPermissionDenied: () -> Void = {}
   
   var body: some View {
     ZStack {
       Color.abitabBackground.ignoresSafeArea()
       
       VStack(spacing: 0) {
-        CustomTopBar(onClose: onClose)
+        CustomTopBar(onClose: {
+          if cameraManager.permissionDenied {
+            onPermissionDenied()
+          } else {
+            onClose()
+          }
+        })
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
             Text("Validá tu identidad")
@@ -62,6 +82,38 @@ struct LivenessInstructionsScreen: View {
             Spacer(minLength: 32)
             
             WarningTextView()
+            
+            if cameraManager.permissionDenied {
+              VStack(alignment: .leading, spacing: 8) {
+                Text("Permiso de cámara denegado")
+                  .font(.system(size: 15, weight: .semibold))
+                  .foregroundColor(.red)
+                Text("Necesitás habilitar el acceso a la cámara desde Configuración para completar la validación facial.")
+                  .font(.system(size: 13))
+                  .foregroundColor(.abitabOnSurface)
+                HStack(spacing: 12) {
+                  Button("Abrir Configuración") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                      UIApplication.shared.open(url)
+                    }
+                  }
+                  .font(.system(size: 14, weight: .semibold))
+                  .foregroundColor(.abitabPrimaryBlue)
+                  
+                  Button("Cancelar") {
+                    onPermissionDenied()
+                  }
+                  .font(.system(size: 14, weight: .medium))
+                  .foregroundColor(.red)
+                }
+              }
+              .padding()
+              .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                  .stroke(Color.red.opacity(0.6), lineWidth: 1)
+              )
+              .padding(.top, 16)
+            }
             
             HStack {
               Spacer()
@@ -97,11 +149,17 @@ struct LivenessInstructionsScreen: View {
         onStart()
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+      cameraManager.checkPermission()
+    }
   }
   
   private func handleStart() {
+    cameraManager.checkPermission()
     if cameraManager.permissionGranted {
       onStart()
+    } else if cameraManager.permissionDenied {
+      onPermissionDenied()
     } else {
       cameraManager.requestPermission()
     }

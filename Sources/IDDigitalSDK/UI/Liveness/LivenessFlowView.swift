@@ -3,15 +3,16 @@ import SwiftUI
 
 struct LivenessFlowView: View {
   let challengeId: String
-  
+  private let maxValidationAttempts = 3
   
   @State private var currentScreen: LivenessScreen = .instructions
   @State private var livenessSessionId: String? = nil
-  
+  @State private var validationAttempts = 0
   
   var onComplete: () -> Void
   var onBack: () -> Void
   var onClose: () -> Void
+  var onError: (IDDigitalError) -> Void = { _ in }
   
   var body: some View {
     VStack {
@@ -25,12 +26,15 @@ struct LivenessFlowView: View {
                 self.livenessSessionId = try await executeLivenessUseCase.execute(challengeId: self.challengeId)
                 self.currentScreen = .detector
               } catch {
-                self.currentScreen = .error
+                self.handleLivenessFailure(error)
               }
             }
           },
           onBack: onBack,
-          onClose: onClose
+          onClose: onClose,
+          onPermissionDenied: {
+            onError(.cameraPermissionDenied())
+          }
         )
       case .detector:
         if let sessionId = livenessSessionId {
@@ -40,8 +44,11 @@ struct LivenessFlowView: View {
               self.currentScreen = .validating
             },
             onError: { error in
-              print("error in liveness", error)
-              self.currentScreen = .error
+              if let idError = error as? IDDigitalError, case .userCancelled = idError {
+                onError(idError)
+                return
+              }
+              self.handleLivenessFailure(error)
             }
           )
         } else {
@@ -56,7 +63,7 @@ struct LivenessFlowView: View {
                 _ = try await validateLivenessUseCase.execute(challengeId: self.challengeId)
                 self.currentScreen = .completed
               } catch {
-                self.currentScreen = .error
+                self.handleLivenessFailure(error)
               }
             }
           }
@@ -72,6 +79,20 @@ struct LivenessFlowView: View {
         LoadingView()
           .onAppear(perform: onComplete)
       }
+    }
+  }
+
+  private func handleLivenessFailure(_ error: Error) {
+    let sdkError = error.toIDDigitalError()
+    if sdkError.isTerminalChallengeError {
+      onError(sdkError)
+      return
+    }
+    validationAttempts += 1
+    if validationAttempts >= maxValidationAttempts {
+      onError(.challengeValidationFailed(cause: sdkError))
+    } else {
+      self.currentScreen = .error
     }
   }
 }

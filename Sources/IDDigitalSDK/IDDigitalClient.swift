@@ -11,9 +11,34 @@ public final actor IDDigitalClient {
   /// Instancia compartida de la SDK.
   public static let shared = IDDigitalClient()
   
+  static let installSentinelKey = "uy.com.abitab.iddigitalsdk.hasLaunchedAfterInstall"
+  
   private var isInitialized = false
   
   private init() {}
+
+  /// Limpia credenciales residuales del Keychain tras una reinstalación de la app
+  /// (en iOS `UserDefaults` se borra al desinstalar, pero el Keychain persiste).
+  static func resetKeychainIfFreshInstall(
+    userDefaultsSuiteName: String? = nil,
+    associationStorage: DeviceAssociationStoring? = nil,
+    deviceIdentifierProvider: DeviceIdentifierProviding? = nil,
+    pinDataStoreManager: PinDataStoreManaging? = nil
+  ) async {
+    let hasLaunched: Bool = {
+      let defaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+      return defaults.bool(forKey: installSentinelKey)
+    }()
+    guard !hasLaunched else { return }
+    let storage = associationStorage ?? Container.shared.deviceAssociationStorage()
+    let identifierProvider = deviceIdentifierProvider ?? Container.shared.deviceIdentifierProvider()
+    let pinManager = pinDataStoreManager ?? Container.shared.pinDataStoreManager()
+    await storage.remove()
+    await identifierProvider.reset()
+    await pinManager.clearAll()
+    let defaults = userDefaultsSuiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+    defaults.set(true, forKey: installSentinelKey)
+  }
   
   /// Inicializa la SDK y configura los servicios requeridos.
   ///
@@ -46,6 +71,7 @@ public final actor IDDigitalClient {
       return trimmed.isEmpty ? nil : trimmed
     }
     Container.shared.cognitoAppClientIdOverride.register { cognitoAppClientIdOverride }
+    await Self.resetKeychainIfFreshInstall()
     try await AmplifyInitializer.initialize()
     self.isInitialized = true
     print("IDDigitalSDK initialized successfully.")
@@ -104,6 +130,7 @@ public final actor IDDigitalClient {
   ///   escáner y el flujo de asociación.
   /// - Returns: La URL final informativa devuelta por el backend, o `nil`.
   /// - Throws: ``IDDigitalError`` si el QR o la asociación no pueden procesarse.
+  @available(*, deprecated, message: "Fuera de alcance MVP same-device; reservado para fase posterior cross-device.")
   @MainActor
   public func associateViaQrScan(from presentingViewController: UIViewController) async throws -> String? {
     try await ensureInitialized()
@@ -125,6 +152,7 @@ public final actor IDDigitalClient {
   ///   - type: Desafío de PIN o prueba de vida que resolverá el Usuario.
   /// - Returns: La URL final informativa devuelta por el backend, o `nil`.
   /// - Throws: ``IDDigitalError`` si no existe una asociación o la validación falla.
+  @available(*, deprecated, message: "Fuera de alcance MVP same-device; reservado para fase posterior cross-device.")
   @MainActor
   public func validateViaQrScan(from presentingViewController: UIViewController, type: ChallengeType) async throws -> String? {
     try await ensureInitialized()
@@ -174,7 +202,7 @@ public final actor IDDigitalClient {
     await storage.remove()
     
     let pinManager = Container.shared.pinDataStoreManager()
-    await pinManager.savePinAndBiometricPreference(pin: "", isEnabled: false)
+    await pinManager.clearAll()
   }
   
   /// Presenta y completa un desafío de validación para un dispositivo asociado.
@@ -202,6 +230,8 @@ public final actor IDDigitalClient {
       // attempt goes through associate() again instead of repeating this same failure.
       let storage = Container.shared.deviceAssociationStorage()
       await storage.remove()
+      let pinManager = Container.shared.pinDataStoreManager()
+      await pinManager.clearAll()
       throw IDDigitalError.deviceNotAssociated
     }
   }
@@ -218,6 +248,7 @@ public final actor IDDigitalClient {
   ///     predeterminado es 10 segundos.
   ///   - onTransactionDetected: Callback que recibe el `transactionId` pendiente más
   ///     antiguo.
+  @available(*, deprecated, message: "Fuera de alcance MVP same-device; reservado para fase posterior cross-device.")
   public func startActiveTransactionPolling(
     intervalMs: UInt64 = 10_000,
     onTransactionDetected: @escaping @Sendable (String) -> Void
@@ -228,6 +259,7 @@ public final actor IDDigitalClient {
 
   /// Detiene el polling iniciado con
   /// ``startActiveTransactionPolling(intervalMs:onTransactionDetected:)``.
+  @available(*, deprecated, message: "Fuera de alcance MVP same-device; reservado para fase posterior cross-device.")
   public func stopActiveTransactionPolling() async {
     let poller = Container.shared.activeTransactionPoller()
     await poller.stop()

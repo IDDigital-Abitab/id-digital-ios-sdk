@@ -104,35 +104,56 @@ final class DefaultNetworkClient: NetworkClient {
     guard (200...299).contains(httpResponse.statusCode) else {
       let responseBody = String(data: data, encoding: .utf8)
       logNetworkError(url: httpResponse.url, method: method, statusCode: httpResponse.statusCode, responseBody: responseBody)
-      if let errorData = responseBody?.data(using: .utf8),
-         let errorResponse = try? decoder.decode(ErrorResponse.self, from: errorData) {
-        if errorResponse.code == "invalid-pin" {
-          throw IDDigitalError.invalidPin(reason: "Incorrect PIN")
-        }
-        if errorResponse.code == "too-many-attempts" {
-          throw IDDigitalError.tooManyAttempts
-        }
-        if errorResponse.code == "invalid-device-association-token" {
-          // Local storage said an association exists, but the backend no longer
-          // recognizes its token (e.g. deactivated/removed on ID Digital's side).
-          // Reusing .deviceNotAssociated lets callers (see IDDigitalSDK.createValidationSession)
-          // clear the stale local association and retry as a fresh association.
-          throw IDDigitalError.deviceNotAssociated
-        }
-        if errorResponse.code == "invalid-identity-document" {
-          throw IDDigitalError.invalidDocument(reason: errorResponse.message ?? responseBody ?? "Invalid identity document")
-        }
-        if errorResponse.code == "transaction-not-found" {
-          throw IDDigitalError.transactionNotFound
-        }
-      }
-      switch httpResponse.statusCode {
-      case 400, 404, 422: throw IDDigitalError.badResponse(statusCode: httpResponse.statusCode, responseBody: responseBody)
-      case 500...599: throw IDDigitalError.serviceUnavailable(statusCode: httpResponse.statusCode, responseBody: responseBody)
-      default: throw IDDigitalError.unexpectedResponse(statusCode: httpResponse.statusCode, responseBody: responseBody)
-      }
+      throw Self.mapHttpError(statusCode: httpResponse.statusCode, data: data)
     }
     return (data, httpResponse)
+  }
+
+  static func mapHttpError(statusCode: Int, data: Data) -> IDDigitalError {
+    let responseBody = String(data: data, encoding: .utf8)
+    let decoder = JSONDecoder()
+    if let errorResponse = try? decoder.decode(ErrorResponse.self, from: data),
+       let code = errorResponse.code,
+       !code.isEmpty {
+      switch code {
+      case "invalid-sdk-api-key":
+        return .invalidApiKey(reason: errorResponse.message ?? responseBody ?? "Invalid SDK API key")
+      case "invalid-device-association-token":
+        // Local storage said an association exists, but the backend no longer
+        // recognizes its token (e.g. deactivated/removed on ID Digital's side).
+        return .deviceNotAssociated
+      case "invalid-identity-document":
+        return .invalidDocument(reason: errorResponse.message ?? responseBody ?? "Invalid identity document")
+      case "transaction-not-found":
+        return .transactionNotFound
+      case "validation-session-not-found":
+        return .validationSessionNotFound
+      case "session-has-uncompleted-challenges":
+        return .sessionHasUncompletedChallenges
+      case "forbidden":
+        return .forbidden
+      case "challenge-not-found", "invalid-challenge":
+        return .invalidChallengeId(reason: errorResponse.message ?? responseBody ?? "Invalid challenge")
+      case "too-many-attempts":
+        return .tooManyAttempts
+      case "invalid-pin":
+        return .invalidPin(reason: errorResponse.message ?? "Incorrect PIN")
+      case "liveness-failed":
+        return .challengeValidationFailed()
+      case "invalid-challenge-type":
+        return .unexpectedResponse(statusCode: statusCode, responseBody: responseBody)
+      default:
+        break
+      }
+    }
+    switch statusCode {
+    case 400, 404, 422:
+      return .badResponse(statusCode: statusCode, responseBody: responseBody)
+    case 500...599:
+      return .serviceUnavailable(statusCode: statusCode, responseBody: responseBody)
+    default:
+      return .unexpectedResponse(statusCode: statusCode, responseBody: responseBody)
+    }
   }
 
   private func logNetworkError(url: URL?, method: String, statusCode: Int, responseBody: String?) {

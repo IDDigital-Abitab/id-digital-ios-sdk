@@ -2,8 +2,9 @@ import Foundation
 import Security
 import CryptoKit
 
-protocol DeviceIdentifierProviding {
+protocol DeviceIdentifierProviding: Sendable {
   func getDeviceFingerprint() async -> String
+  func reset() async
 }
 
 final class DeviceIdentifierProvider: DeviceIdentifierProviding {
@@ -14,6 +15,15 @@ final class DeviceIdentifierProvider: DeviceIdentifierProviding {
   func getDeviceFingerprint() async -> String {
     let uuid = await getAppSpecificUUID()
     return hashString(input: uuid)
+  }
+
+  func reset() async {
+    let deleteQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: keychainAccount
+    ]
+    SecItemDelete(deleteQuery as CFDictionary)
   }
   
   private func getAppSpecificUUID() async -> String {
@@ -38,18 +48,23 @@ final class DeviceIdentifierProvider: DeviceIdentifierProviding {
   private func saveUUIDToKeychain(uuid: String) {
     guard let data = uuid.data(using: .utf8) else { return }
     
-    let query: [String: Any] = [
+    let deleteQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: keychainAccount
+    ]
+    // Delete any old item before saving a new one.
+    SecItemDelete(deleteQuery as CFDictionary)
+    
+    let addQuery: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keychainService,
       kSecAttrAccount as String: keychainAccount,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
       kSecValueData as String: data
     ]
-    
-    // Delete any old item before saving a new one.
-    SecItemDelete(query as CFDictionary)
-    
     // Add the new item.
-    SecItemAdd(query as CFDictionary, nil)
+    SecItemAdd(addQuery as CFDictionary, nil)
   }
   
   private func readUUIDFromKeychain() -> String? {
