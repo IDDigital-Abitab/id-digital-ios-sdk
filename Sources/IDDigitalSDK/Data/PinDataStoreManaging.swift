@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-protocol PinDataStoreManaging {
+protocol PinDataStoreManaging: Sendable {
     func savePinAndBiometricPreference(pin: String, isEnabled: Bool) async
     func isBiometricPinEnabled() async -> Bool
     func getDecryptedPin() async -> String?
@@ -62,14 +62,21 @@ actor PinDataStoreManager: PinDataStoreManaging {
 
     // MARK: - Keychain Helpers
     private func save(data: Data, for account: String) {
-        let query: [String: Any] = [
+        let deleteQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(deleteQuery as CFDictionary)
+
+        let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecValueData as String: data
         ]
-        SecItemDelete(query as CFDictionary)
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let status = SecItemAdd(addQuery as CFDictionary, nil)
         if status != errSecSuccess {
             print("Keychain save failed for account \(account) with status: \(status)")
         }

@@ -70,7 +70,7 @@ cp -R build/IDDigitalSDK.xcframework "$DIST_DIR/"
 echo "==> Generando archivos de integracion publica..."
 # Generar Package.swift
 cat <<EOF > "$DIST_DIR/Package.swift"
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(

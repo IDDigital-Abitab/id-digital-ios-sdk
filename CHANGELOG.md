@@ -2,7 +2,7 @@
 
 Todos los cambios notables de este SDK se documentan en este archivo.
 
-## Próxima versión
+## 2.0.0 (próximo release)
 
 ### Breaking change: superficie pública previa a producción
 
@@ -12,10 +12,31 @@ Todos los cambios notables de este SDK se documentan en este archivo.
 - Se eliminan `KeycloakService`, los métodos genéricos sin callers
   `executeChallenge()`/`validateChallenge()` y sus modelos residuales.
 - `Challenge` y el helper `Error.toIDDigitalError()` dejan de formar parte de la API
-  pública. La superficie soportada queda limitada a `IDDigitalSDK`, sus modelos
+  pública. La superficie soportada queda limitada a `IDDigitalClient`, sus modelos
   contractuales y `IDDigitalError`.
 - Se agrega un test target y CI macOS para compilar y probar el paquete sobre iOS
   Simulator.
+
+### Correcciones MVP Same-Device y Endurecimiento
+
+- **Coordinadores (P0):** cierre seguro `resumeOnce` + `dismiss` en `DeviceAssociationCoordinator`
+  y `ValidationCoordinator` (incluyendo `onTooManyAttempts` y `runBiometricAuthentication`),
+  eliminando crashes por doble resume de `CheckedContinuation` y modales huérfanos.
+- **Red y mapeo de errores:** mapeo centralizado en `DefaultNetworkClient.mapHttpError()` para
+  códigos contractuales (`invalid-sdk-api-key`, `liveness-failed`, `invalid-challenge`,
+  `challenge-not-found`, `validation-session-not-found`, `session-has-uncompleted-challenges`,
+  `forbidden`, `too-many-attempts`, `invalid-pin`) y alineación `camelCase` en `completeTransaction`.
+- **Paridad UX (E5/E6/E8/E13):** feedback de permiso de cámara denegado y emisión de
+  `.cameraPermissionDenied` en `LivenessInstructionsScreen`, propagación de `.userCancelled` y
+  tope de 3 intentos con `.challengeValidationFailed` en `LivenessFlowView`, y limpieza completa
+  de `pinDataStoreManager.clearAll()` en E8 y `removeAssociation()`.
+- **Seguridad Keychain (Deuda #6):** atributos `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` en
+  las escrituras de Keychain y purga automática en primer lanzamiento post-reinstalación en
+  `IDDigitalClient.initialize()`.
+- **Empaquetado y deprecaciones:** alineación de `swift-tools-version: 6.0` en
+  `scripts/build_and_publish.sh` y anotación `@available(*, deprecated, ...)` en
+  `associateViaQrScan`, `validateViaQrScan`, `startActiveTransactionPolling` y
+  `stopActiveTransactionPolling`.
 
 ## 3.1.0 (próximo tag)
 
@@ -29,11 +50,11 @@ polling queda en espera silenciosa (no es un error). Ver
 [`.docs/sdk/cliente/05-polling-transaccion-activa.md`](../.docs/sdk/cliente/05-polling-transaccion-activa.md).
 
 ```swift
-await IDDigitalSDK.shared.startActiveTransactionPolling { transactionId in
+await IDDigitalClient.shared.startActiveTransactionPolling { transactionId in
     // Mismo manejo que type: "validation" por push (ver 04-integracion-sdk.md)
 }
 
-await IDDigitalSDK.shared.stopActiveTransactionPolling()
+await IDDigitalClient.shared.stopActiveTransactionPolling()
 ```
 
 Se pausa/reanuda automáticamente con el foreground/background de la app
@@ -51,21 +72,21 @@ re-disparar la misma mientras se resuelve) - hay que volver a llamar
 
 ```swift
 // Antes
-let (idToken, validationSessionId) = try await IDDigitalSDK.shared.associate(
+let (idToken, validationSessionId) = try await IDDigitalClient.shared.associate(
     from: presentingViewController,
     document: Document(number: documentNumber, type: documentType, country: documentCountry)
 )
-let finishUrl = try await IDDigitalSDK.shared.associateViaQrScan(
+let finishUrl = try await IDDigitalClient.shared.associateViaQrScan(
     from: presentingViewController,
     document: Document(number: documentNumber, type: documentType, country: documentCountry)
 )
 
 // Ahora
-let (idToken, validationSessionId) = try await IDDigitalSDK.shared.associate(
+let (idToken, validationSessionId) = try await IDDigitalClient.shared.associate(
     from: presentingViewController,
     transactionId: transactionId
 )
-let finishUrl = try await IDDigitalSDK.shared.associateViaQrScan(from: presentingViewController)
+let finishUrl = try await IDDigitalClient.shared.associateViaQrScan(from: presentingViewController)
 ```
 
 **Motivo:** el `transactionId` (recibido en la notificación push, extraído del deep link
@@ -140,7 +161,7 @@ completa la asociación + login sin salir de la app. Ver
 [`.docs/sdk/cliente/01-arquitectura-y-flujos.md`](../.docs/sdk/cliente/01-arquitectura-y-flujos.md).
 
 ```swift
-let finishUrl = try await IDDigitalSDK.shared.associateViaQrScan(
+let finishUrl = try await IDDigitalClient.shared.associateViaQrScan(
     from: presentingViewController,
     document: Document(number: documentNumber, type: documentType, country: documentCountry)
 )
@@ -161,7 +182,7 @@ cámara. Ver
 [`.docs/sdk/cliente/01-arquitectura-y-flujos.md`](../.docs/sdk/cliente/01-arquitectura-y-flujos.md).
 
 ```swift
-let finishUrl = try await IDDigitalSDK.shared.validateViaQrScan(
+let finishUrl = try await IDDigitalClient.shared.validateViaQrScan(
     from: presentingViewController,
     type: .pin // o .liveness, segun configuracion
 )

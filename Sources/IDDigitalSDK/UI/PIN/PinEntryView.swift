@@ -11,6 +11,7 @@ struct PinEntryView: View {
   var onBack: () -> Void
   var onClose: () -> Void
   var onTooManyAttempts: () -> Void = { }
+  var onTerminalError: (IDDigitalError) -> Void = { _ in }
   
   @State private var pin: String = ""
   @State private var showError: Bool = false
@@ -103,6 +104,8 @@ struct PinEntryView: View {
       } catch let error as IDDigitalError {
         if case .tooManyAttempts = error {
           onTooManyAttempts()
+        } else if error.isTerminalChallengeError {
+          onTerminalError(error)
         } else {
           self.showError = true
           self.pin = ""
@@ -111,8 +114,13 @@ struct PinEntryView: View {
           }
         }
       } catch {
-        self.showError = true
-        self.pin = ""
+        let sdkError = error.toIDDigitalError()
+        if sdkError.isTerminalChallengeError {
+          onTerminalError(sdkError)
+        } else {
+          self.showError = true
+          self.pin = ""
+        }
       }
       isProcessing = false
     }

@@ -29,16 +29,26 @@ final class ValidationCoordinator {
     navController.modalPresentationStyle = .fullScreen
     presentingViewController.present(navController, animated: true)
     
-    switch challenge.type {
-    case .pin:
-      try await runPinChallenge(for: challenge)
-    case .liveness:
-      try await runLivenessChallenge(for: challenge)
+    do {
+      switch challenge.type {
+      case .pin:
+        try await runPinChallenge(for: challenge)
+      case .liveness:
+        try await runLivenessChallenge(for: challenge)
+      }
+
+      dismissNavigationIfNeeded()
+      return validationSession.id
+    } catch {
+      dismissNavigationIfNeeded()
+      throw error
     }
+  }
 
-    navigationController?.dismiss(animated: true)
-
-    return validationSession.id
+  private func dismissNavigationIfNeeded() {
+    guard let nav = navigationController else { return }
+    navigationController = nil
+    nav.dismiss(animated: true)
   }
   
   private func runPinChallenge(for challenge: Challenge) async throws {
@@ -68,22 +78,42 @@ final class ValidationCoordinator {
     
     return try await withCheckedThrowingContinuation { continuation in
       var hasResumed = false
+      let resumeOnce: @MainActor (Result<(String, Bool), Error>, Bool) -> Void = { result, dismiss in
+        guard !hasResumed else { return }
+        hasResumed = true
+        if dismiss {
+          self.dismissNavigationIfNeeded()
+        }
+        continuation.resume(with: result)
+      }
+
       let pinView = PinEntryView(
         challengeId: challengeId,
         onComplete: { pin, saveBiometrics in
-          if !hasResumed { hasResumed = true; continuation.resume(returning: (pin, saveBiometrics)) }
+          resumeOnce(.success((pin, saveBiometrics)), false)
         },
         onBiometric: {
-          self.runBiometricAuthentication(challengeId: challengeId, continuation: continuation)
+          self.runBiometricAuthentication(
+            challengeId: challengeId,
+            onSuccess: { pin in
+              resumeOnce(.success((pin, false)), false)
+            },
+            onFailure: { error in
+              resumeOnce(.failure(error), true)
+            }
+          )
         },
         onBack: {
-          if !hasResumed { hasResumed = true; self.navigationController?.dismiss(animated: true); continuation.resume(throwing: IDDigitalError.userCancelled()) }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         },
         onClose: {
-          if !hasResumed { hasResumed = true; self.navigationController?.dismiss(animated: true); continuation.resume(throwing: IDDigitalError.userCancelled()) }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         },
         onTooManyAttempts: {
-          continuation.resume(throwing: IDDigitalError.tooManyAttempts)
+          resumeOnce(.failure(IDDigitalError.tooManyAttempts), true)
+        },
+        onTerminalError: { error in
+          resumeOnce(.failure(error), true)
         },
         shouldShowBiometricToggle: shouldShowBiometricToggle,
         isBiometricEnabled: isBiometricEnabled,
@@ -98,16 +128,28 @@ final class ValidationCoordinator {
   private func runLivenessChallenge(for challenge: Challenge) async throws {
     return try await withCheckedThrowingContinuation { continuation in
       var hasResumed = false
+      let resumeOnce: @MainActor (Result<Void, Error>, Bool) -> Void = { result, dismiss in
+        guard !hasResumed else { return }
+        hasResumed = true
+        if dismiss {
+          self.dismissNavigationIfNeeded()
+        }
+        continuation.resume(with: result)
+      }
+
       let livenessView = LivenessFlowView(
         challengeId: challenge.id,
         onComplete: {
-          if !hasResumed { hasResumed = true; continuation.resume() }
+          resumeOnce(.success(()), false)
         },
         onBack: {
-          if !hasResumed { hasResumed = true; self.navigationController?.dismiss(animated: true); continuation.resume(throwing: IDDigitalError.userCancelled()) }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
         },
         onClose: {
-          if !hasResumed { hasResumed = true; self.navigationController?.dismiss(animated: true); continuation.resume(throwing: IDDigitalError.userCancelled()) }
+          resumeOnce(.failure(IDDigitalError.userCancelled()), true)
+        },
+        onError: { error in
+          resumeOnce(.failure(error), true)
         }
       )
       
@@ -116,31 +158,40 @@ final class ValidationCoordinator {
     }
   }
   
-  private func runBiometricAuthentication(challengeId: String, continuation: CheckedContinuation<(String, Bool), Error>) {
-          Task {
-              let context = LAContext()
-              var error: NSError?
+  private func runBiometricAuthentication(
+    challengeId: String,
+    onSuccess: @escaping @MainActor (String) -> Void,
+    onFailure: @escaping @MainActor (IDDigitalError) -> Void
+  ) {
+    Task { @MainActor in
+      let context = LAContext()
+      var error: NSError?
 
-              if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
-                  let reason = "Usa tus datos biométricos para completar el PIN"
-                  do {
-                      let success = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
-                      if success {
-                          let pinManager = Container.shared.pinDataStoreManager()
-                          if let pin = await pinManager.getDecryptedPin() {
-                              let validateUseCase = Container.shared.validatePinChallengeUseCase()
-                              try await validateUseCase.execute(challengeId: challengeId, pin: pin)
-                              
-                              await pinManager.saveLastBiometricUsage()
-                              continuation.resume(returning: (pin, false))
-                          } else {
-                              continuation.resume(throwing: IDDigitalError.unknown(cause: nil))
-                          }
-                      }
-                  } catch {
-                      // User cancelled, do nothing to allow them to try again.
-                  }
-              }
+      if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+        let reason = "Usa tus datos biométricos para completar el PIN"
+        do {
+          let success = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+          if success {
+            let pinManager = Container.shared.pinDataStoreManager()
+            if let pin = await pinManager.getDecryptedPin() {
+              let validateUseCase = Container.shared.validatePinChallengeUseCase()
+              try await validateUseCase.execute(challengeId: challengeId, pin: pin)
+              
+              await pinManager.saveLastBiometricUsage()
+              onSuccess(pin)
+            } else {
+              onFailure(.unknown(cause: nil))
+            }
           }
+        } catch let sdkError as IDDigitalError {
+          if sdkError.isTerminalChallengeError {
+            onFailure(sdkError)
+          }
+          // Otherwise allow the user to fall back to manual PIN entry.
+        } catch {
+          // User cancelled Face ID / Touch ID; allow manual PIN entry.
+        }
       }
+    }
+  }
 }
